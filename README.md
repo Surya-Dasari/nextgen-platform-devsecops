@@ -1,220 +1,108 @@
-🚀 NextGen Platform – v1
-📌 Overview
+# NextGen Platform
 
-NextGen Platform is a full-stack, cloud-native microservices application deployed on OpenShift with a complete CI/CD pipeline using Jenkins.
+A cloud-native microservices application (Node.js frontend, Spring Boot services, PostgreSQL) with a secure CI pipeline and GitOps delivery. It is deployed to **OpenShift**, **Amazon EKS** and a local **kind** cluster.
 
-This project demonstrates real-world DevOps practices including:
+The application is deliberately small. The focus is the platform around it: quality and security gates in CI, versioned images, GitOps delivery, encrypted secrets, observability, and operational documentation.
 
-Immutable Docker image deployments
+## What's in this repository
 
-Idempotent Kubernetes/OpenShift resources
+- **CI quality and security gates:** Maven unit tests, SonarQube quality gate, and Trivy image scanning that fails the build on critical vulnerabilities
+- **GitOps delivery:** Jenkins commits new image versions to the Kubernetes manifests, and Argo CD syncs them to the cluster
+- **Declarative deployments:** Kustomize base with `dev` and `qa` overlays (OpenShift) and a Helm chart (Amazon EKS)
+- **Secrets in Git as Sealed Secrets:** the `dev` overlay stores PostgreSQL and auth-service secrets in encrypted form
+- **Observability:** Prometheus and Loki Helm values (`platform/observability/`), plus Alertmanager configuration and alert rules for crash loops and pod failures (kind branch)
+- **Secret scanning:** gitleaks configuration (EKS branch)
+- **Release tooling:** release-tag validation and automated version management
+- **Event streaming:** a Kafka setup and a producer in the API service (kind branch)
+- **Operational documentation:** architecture, design evolution, OpenShift troubleshooting, and runbooks (see [Documentation](#documentation))
 
-Secure secret management via Jenkins
+## Components
 
-End-to-end CI/CD automation
+| Component | Responsibility |
+|---|---|
+| `frontend` | Node.js + Express UI |
+| `authservice` | Credential verification and JWT issuance |
+| `userservice` | User creation, validation, and ownership of user data |
+| `apiservice` | Spring Boot API service |
+| PostgreSQL | Persistent store, run as a StatefulSet |
 
-Microservices communication with JWT-based authentication
+Request and authentication flows are documented in [`docs/architecture`](docs/architecture).
 
-🧱 Architecture (v1)
-Frontend (Node.js / Express)
-        |
-        |  REST API
-        v
-Auth Service (Spring Boot) ── JWT
-        |
-        |  User validation
-        v
-User Service (Spring Boot) ── PostgreSQL
+## CI/CD Pipeline
 
-Platform Components
+The Jenkins pipeline (`Jenkinsfile` on `main`) runs these stages:
 
-Frontend: Node.js + Express (UI)
+1. **Checkout**
+2. **Validate release tag:** `scripts/validate_release.py`
+3. **Set version:** `scripts/set_version.sh`
+4. **Read version and Git SHA** for image tagging
+5. **Build and unit test:** `mvn clean verify`
+6. **SonarQube scan** and **quality gate** (aborts the pipeline on failure)
+7. **Publish artifacts to Nexus**
+8. **Build Docker images** for all four services, tagged with the application version and the short Git SHA
+9. **Trivy image scan:** fails the pipeline on CRITICAL vulnerabilities
+10. **Push images to Docker Hub**
+11. **GitOps update (dev branch):** write the new image version into `deploy/base` and commit it; Argo CD syncs the change to the cluster
 
-Auth Service: Login, JWT generation
+Images are scanned before they are pushed, and nothing is deployed unless the quality gate and the scan pass.
 
-User Service: User creation & validation
+## Deployment Targets
 
-Database: PostgreSQL (StatefulSet)
+Each target has its own branch with its platform-specific deployment configuration.
 
-CI/CD: Jenkins
+| Target | Branch | Deployment approach |
+|---|---|---|
+| OpenShift (Developer Sandbox) | `openshift` | Kustomize base with `dev` and `qa` overlays |
+| Amazon EKS | `eks-env` | Helm chart (`nextgen-platform/`) |
+| Local development (kind) | `kind-cluster-dev` | Kubernetes manifests, Kafka, alerting rules |
 
-Container Registry: Docker Hub
+`main` is the default branch.
 
-Orchestration: OpenShift (Sandbox)
+## Tech Stack
 
-🔧 Tech Stack
-Layer	Technology
-Frontend	Node.js, Express
-Backend	Spring Boot (Java 17)
-Auth	JWT (HMAC)
-Database	PostgreSQL
-CI/CD	Jenkins
-Containers	Docker
-Orchestration	OpenShift
-SCM	GitHub
-🔐 Configuration & Secrets
-🔹 PostgreSQL
+| Layer | Technology |
+|---|---|
+| Frontend | Node.js, Express |
+| Backend | Spring Boot (Java 17), Maven |
+| Authentication | JWT (HMAC), BCrypt password hashing |
+| Database | PostgreSQL |
+| CI | Jenkins, SonarQube, Nexus, Trivy, Docker, Docker Hub |
+| Delivery | Argo CD (GitOps), Kustomize, Helm |
+| Platforms | OpenShift, Amazon EKS, kind |
+| Secrets | Sealed Secrets, gitleaks |
+| Observability | Prometheus, Loki, Alertmanager |
+| Messaging | Kafka (kind branch) |
+| Scripting | Python, Bash |
 
-ConfigMap: postgres-config
+## Design Decisions
 
-Secret: postgres-secret
+**Versioned, traceable images.** Every image is tagged with the application version and the short Git SHA, so each running pod maps back to one specific build and commit. A rollback means pointing the manifests at a known tag.
 
-POSTGRES_USER
+**GitOps delivery.** CI does not touch the cluster. It commits the new image version to Git, and Argo CD reconciles the cluster to what Git declares. The repository stays the single source of truth, and every change is reviewable and reversible.
 
-POSTGRES_PASSWORD
+**Gates before artifacts.** Unit tests and the SonarQube quality gate run before anything is published. Trivy scans the images before they are pushed to the registry.
 
-POSTGRES_DB
+**Encrypted secrets in Git.** Sealed Secrets lets encrypted secrets live next to the manifests; only the controller in the target cluster can decrypt them.
 
-🔹 User Service
+**Stateful database.** PostgreSQL runs as a StatefulSet for stable pod identity and persistent volume support.
 
-ConfigMap: userservice-config
+**Separated responsibilities.** The auth service does not own user data. It verifies credentials through the user service and only issues tokens, so password handling and storage stay in one place.
 
-Secret: userservice-db-secret
+## Documentation
 
-SPRING_DATASOURCE_URL
+| Topic | Location |
+|---|---|
+| Architecture and request flow | `docs/architecture/` |
+| How the design evolved (H2 without JWT, PostgreSQL migration, JWT authentication) | `docs/evolution/` |
+| OpenShift services, routes, quotas, and rollout debugging | `docs/openshift/` |
+| Runbooks (Node.js crash loops, UI 503 errors) | `docs/runbooks/` |
 
-SPRING_DATASOURCE_USERNAME
+## Roadmap
 
-SPRING_DATASOURCE_PASSWORD
+- Unit tests for the remaining services
+- Additional overlays for further environments
 
-🔹 Jenkins Credentials
+## Author
 
-Secrets are NOT stored in Git.
-
-Credential ID	Purpose
-dockerhub-creds	Docker image push
-openshift-token	OpenShift authentication
-pg-db-user	DB username
-pg-db-password	DB password
-pg-db-name	DB name
-
-➡️ Secrets are created idempotently during pipeline execution.
-
-🔄 CI/CD Pipeline Flow
-Branch Strategy
-
-develop → Active development
-
-main → Stable release (v1)
-
-Pipeline Stages
-
-Checkout source code
-
-Build backend services (Maven)
-
-Build frontend (npm)
-
-Build Docker images
-
-Push images to Docker Hub
-
-Prepare secrets (idempotent)
-
-Deploy to OpenShift
-
-Verify rollout
-
-Key DevOps Practices
-
-Immutable image tags (BUILD_NUMBER)
-
-No latest tag usage
-
-No manual pod restarts
-
-Safe re-runs of pipeline
-
-🚢 Deployment Model
-
-Uses oc apply (declarative)
-
-Rollouts triggered by image change
-
-PostgreSQL runs as StatefulSet
-
-All services exposed via OpenShift Routes
-
-🔍 How Authentication Works
-Signup
-
-Frontend → User Service (POST /users)
-
-Password hashed using BCrypt
-
-Stored in PostgreSQL
-
-Login
-
-Frontend → Auth Service (POST /login)
-
-Auth Service calls User Service (/users/validate)
-
-On success → JWT token issued
-
-After Login
-
-JWT stored in browser
-
-Used for authenticated requests
-
-UI shows: “Hey user, welcome”
-
-🧪 CLI Testing (Example)
-# Create user
-curl -X POST $USER_URL/users \
-  -H "Content-Type: application/json" \
-  -d '{"username":"test1","password":"pass1"}'
-
-# Validate user
-curl -X POST $USER_URL/users/validate \
-  -H "Content-Type: application/json" \
-  -d '{"username":"test1","password":"pass1"}'
-
-# Login (JWT)
-curl -X POST $AUTH_URL/login \
-  -H "Content-Type: application/json" \
-  -d '{"username":"test1","password":"pass1"}'
-
-📦 Versioning Strategy
-v1 (Current)
-
-Single OpenShift environment
-
-Jenkins-based CI/CD
-
-Docker Hub registry
-
-Manual branch promotion
-
-Future Versions
-
-v2: Multi-env (dev / stage / prod)
-
-v3: Helm or Kustomize
-
-v4: Monitoring (Prometheus, Grafana)
-
-v5: GitOps (Argo CD)
-
-✅ Why This Is a Strong DevOps Project
-
-This project demonstrates:
-
-Real CI/CD problems & solutions
-
-Secret management best practices
-
-OpenShift-native deployment
-
-Debugging & rollout strategies
-
-Clear separation of responsibilities
-
-✅ Interview-ready
-✅ Production-aligned
-✅ Not a toy project
-
-👤 Author
-
-Surya Dasari
+**Surya Dasari**, DevOps & Platform Engineer
+[LinkedIn](https://linkedin.com/in/suryanarayana-dasari)
