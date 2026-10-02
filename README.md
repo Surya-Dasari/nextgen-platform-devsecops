@@ -105,4 +105,3 @@ Each target has its own branch with its platform-specific deployment configurati
 ## Author
 
 **Surya Dasari**, DevOps & Platform Engineer
-[LinkedIn](https://linkedin.com/in/suryanarayana-dasari)
